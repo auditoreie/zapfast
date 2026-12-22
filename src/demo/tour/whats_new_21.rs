@@ -53,6 +53,7 @@ pub fn prepare(app: &mut App) {
         chat.unread_mention = None;
     }
     app.settings.interface_language = Some(crate::i18n::Locale::English);
+    app.settings.fetch_link_previews = true;
     app.locale = crate::i18n::Locale::English;
     let dir = super::media::dir(app);
     for (photo, name) in PHOTOS.into_iter().zip(DROPPED) {

@@ -645,6 +645,14 @@ fn sections(app: &App) -> Vec<Section> {
         "",
         |settings| &mut settings.send_typing,
     );
+    privacy.toggle(
+        translated(locale, "Fetch link previews"),
+        translated(
+            locale,
+            "Contacts linked websites while composing to load title, description, and thumbnail.",
+        ),
+        |settings| &mut settings.fetch_link_previews,
+    );
     app_lock_rows(app, &mut privacy);
     privacy.row(
         translated(locale, "Blocked contacts"),

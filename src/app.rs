@@ -7269,6 +7269,7 @@ impl App {
             .clone()
             .filter(|chat| {
                 self.editing.is_none()
+                    && self.settings.fetch_link_previews
                     && !self.link_previews_disabled
                     && self.chat(chat).is_some_and(Chat::can_send)
             })
@@ -7311,7 +7312,11 @@ impl App {
     /// The composer's preview while it belongs to `text` in `chat` of the
     /// account on screen, and previews may be shown.
     fn preview_for(&self, chat: &str, text: &str) -> Option<&ComposerPreview> {
-        if self.link_previews_disabled || self.editing.is_some() || !self.pending.is_empty() {
+        if !self.settings.fetch_link_previews
+            || self.link_previews_disabled
+            || self.editing.is_some()
+            || !self.pending.is_empty()
+        {
             return None;
         }
         let url = composer_link(text)?;
@@ -7338,7 +7343,7 @@ impl App {
         url: String,
         preview: Option<crate::model::ComposedPreview>,
     ) {
-        if self.events_hidden || self.link_previews_disabled {
+        if self.events_hidden || !self.settings.fetch_link_previews || self.link_previews_disabled {
             // An answer dropped for being hidden must not leave its card
             // loading: forget it and the text seen, so the pause runs and
             // asks again on return.
@@ -7360,6 +7365,8 @@ impl App {
                 {
                     self.preview_seen = None;
                 }
+            } else if !self.settings.fetch_link_previews {
+                self.composer_preview = None;
             }
             return;
         }
@@ -10914,7 +10921,13 @@ impl App {
                 self.search_hits.clear();
                 self.mark_settings_dirty();
             }
-            Action::SettingsChanged => self.mark_settings_dirty(),
+            Action::SettingsChanged => {
+                if !self.settings.fetch_link_previews {
+                    self.composer_preview = None;
+                    self.preview_seen = None;
+                }
+                self.mark_settings_dirty();
+            }
             Action::SetAccountPrivacy { kind, choice } => {
                 // The value lives on the phone: nothing is written without a
                 // connection and a snapshot to write against.
@@ -24012,6 +24025,7 @@ mod tests {
         std::sync::mpsc::Sender<Event>,
     ) {
         let mut app = app();
+        app.settings.fetch_link_previews = true;
         let (backend, commands, events) = Backend::recording_with_events();
         app.backend = backend;
         app.chats
@@ -24076,6 +24090,7 @@ mod tests {
     #[test]
     fn composer_preview_link_in_composer_requests_preview_after_pause() {
         let mut app = app();
+        app.settings.fetch_link_previews = true;
         let (backend, mut commands) = Backend::recording();
         app.backend = backend;
         app.chats
@@ -24453,10 +24468,35 @@ mod tests {
         );
     }
 
+    #[test]
+    fn composer_preview_is_off_by_default_without_local_opt_in() {
+        let mut app = app();
+        assert!(!app.settings.fetch_link_previews);
+        let (backend, mut commands, events) = Backend::recording_with_events();
+        app.backend = backend;
+        app.chats
+            .push(Chat::new(PREVIEW_CHAT.into(), "Fixture".into()));
+        app.open_chat = Some(PREVIEW_CHAT.into());
+        rest_on(&mut app, "hi https://ex.com/a", 0.0);
+        assert!(preview_fetches(&mut commands).is_empty());
+        events
+            .send(Event::LinkPreview {
+                url: PREVIEW_URL.into(),
+                preview: Some(composed_preview(PREVIEW_URL)),
+            })
+            .unwrap();
+        app.handle_events();
+        assert!(app.composer_preview.is_none());
+        assert_eq!(app.current_preview(), None);
+        send_composer(&mut app);
+        assert_eq!(sent_preview(&mut commands), Some(None));
+    }
+
     /// The card sits above the composer's pill; its X dismisses it.
     #[test]
     fn composer_preview_card_is_drawn_above_the_pill_and_dismissed() {
         let mut app = app();
+        app.settings.fetch_link_previews = true;
         let (backend, mut commands, events) = Backend::recording_with_events();
         app.backend = backend;
         app.chats
