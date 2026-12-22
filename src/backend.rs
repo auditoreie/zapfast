@@ -1328,12 +1328,16 @@ pub enum Command {
         result: Result<(ChatId, bool), String>,
     },
     /// Ask GitHub whether a newer release exists.
+    #[cfg(feature = "upstream-updater")]
     CheckForUpdates,
+    #[cfg(feature = "upstream-updater")]
     InspectUpdate,
+    #[cfg(feature = "upstream-updater")]
     DownloadUpdate {
         release: crate::updates::Release,
         source: crate::updates::Source,
     },
+    #[cfg(feature = "upstream-updater")]
     InstallUpdate {
         prepared: Box<crate::updates::Prepared>,
         arguments: Vec<String>,
@@ -1767,16 +1771,21 @@ pub enum Event {
     /// A decoded image ready to be written to the clipboard on the interface thread.
     ClipboardImage(Result<crate::model::DecodedImage, String>),
     /// A newer release than this build exists.
+    #[cfg(feature = "upstream-updater")]
     UpdateAvailable {
         version: String,
         url: String,
     },
+    #[cfg(feature = "upstream-updater")]
     UpdateSupport(Result<crate::updates::Installation, String>),
+    #[cfg(feature = "upstream-updater")]
     UpdateProgress {
         received: u64,
         total: u64,
     },
+    #[cfg(feature = "upstream-updater")]
     UpdateDownloaded(Result<Box<crate::updates::Prepared>, String>),
+    #[cfg(feature = "upstream-updater")]
     UpdateInstalling(Result<(), String>),
     /// A send was refused before anything left this computer. It returns
     /// what was being sent so the user loses neither text nor a recording.

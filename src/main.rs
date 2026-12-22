@@ -208,8 +208,12 @@ fn run() -> eframe::Result<()> {
     // First, before parsing the command line or touching any state: run the
     // update helper when asked (`--apply-update <job>`, then exit), and take
     // `--update-receipt` and `--update-error` off the command line.
+    #[cfg(feature = "upstream-updater")]
     let launch = fastframe_update::intercept(&zapfast::updates::CONFIG);
+    #[cfg(feature = "upstream-updater")]
     let cli = Cli::parse_from(&launch.arguments);
+    #[cfg(not(feature = "upstream-updater"))]
+    let cli = Cli::parse();
     let discovered = paths::AppDirs::discover();
     // A control command only talks to the running copy: whatever the answer,
     // it never starts ZapFast and never stops a process itself.
@@ -368,9 +372,11 @@ fn run() -> eframe::Result<()> {
         app::App::new(&waker, dirs, settings, app::AppOptions { tray: true })
             .map_err(|error| eframe::Error::AppCreation(error.into()))?
     };
+    #[cfg(feature = "upstream-updater")]
     if cli.verbose {
         app.update_arguments.push("--verbose".into());
     }
+    #[cfg(feature = "upstream-updater")]
     if let Some(error) = launch.error {
         app.toast_error(error);
     }
@@ -422,7 +428,12 @@ fn run() -> eframe::Result<()> {
     });
     #[cfg(feature = "demo")]
     let demo_popup = cli.demo_page.as_deref().and_then(zapfast::demo::page_popup);
+    #[cfg(feature = "upstream-updater")]
     let mut update_receipt = launch.receipt;
+    #[cfg(feature = "upstream-updater")]
+    let has_update_receipt = update_receipt.is_some();
+    #[cfg(not(feature = "upstream-updater"))]
+    let has_update_receipt = false;
     // The link, archive, and tray outlive windows. The shell recreates a
     // window when the tray, a notification, or another launch requests one;
     // without a tray a hidden start shows the window (App::start_hidden).
@@ -432,11 +443,12 @@ fn run() -> eframe::Result<()> {
         cli.start_hidden,
         target.is_some() || invite.is_some(),
         demo,
-        update_receipt.is_some(),
+        has_update_receipt,
     );
     fastframe_shell::Shell::new(app, &waker)
         .start_hidden(start_hidden)
         .run(|lease| {
+            #[cfg(feature = "upstream-updater")]
             let receipt = update_receipt.take();
             // The latest geometry lives in the app waiting in the shell, so
             // a reopened window (tray, notification, Wayland reopen) uses
@@ -512,6 +524,7 @@ fn run() -> eframe::Result<()> {
                         links,
                         stalls: Default::default(),
                         transparent,
+                        #[cfg(feature = "upstream-updater")]
                         update_receipt: receipt,
                         #[cfg(target_os = "windows")]
                         taskbar: Default::default(),
@@ -714,6 +727,7 @@ struct Shell {
     stalls: fastframe_shell::StallWatch,
     /// Whether this window was made transparent, for the Messages theme.
     transparent: bool,
+    #[cfg(feature = "upstream-updater")]
     update_receipt: Option<fastframe_update::Receipt>,
     app: fastframe_shell::Held<app::App>,
     /// This window's unread overlay on its taskbar button.
@@ -899,6 +913,7 @@ impl Shell {
             .iter_mut()
             .filter_map(|account| account.backend.take_startup())
             .collect();
+        #[cfg(feature = "upstream-updater")]
         if let Some(receipt) = self.update_receipt.take() {
             std::thread::spawn(move || {
                 if let Err(error) = receipt.acknowledge() {
@@ -913,6 +928,10 @@ impl Shell {
             for startup in startups {
                 let _ = startup.send(());
             }
+        }
+        #[cfg(not(feature = "upstream-updater"))]
+        for startup in startups {
+            let _ = startup.send(());
         }
         #[cfg(feature = "demo")]
         match self.tour.as_mut() {

@@ -60,6 +60,7 @@ pub mod timestretch;
 pub mod transcript;
 pub mod transport;
 pub mod ui;
+#[cfg(feature = "upstream-updater")]
 pub mod updates;
 pub mod util;
 pub mod video;

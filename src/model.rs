@@ -3639,9 +3639,13 @@ pub enum Action {
     GoToReplied(String),
     /// Updates chat-list search text.
     Search(String),
+    #[cfg(feature = "upstream-updater")]
     ShowUpdate,
+    #[cfg(feature = "upstream-updater")]
     CloseUpdate,
+    #[cfg(feature = "upstream-updater")]
     DownloadUpdate,
+    #[cfg(feature = "upstream-updater")]
     InstallUpdate,
     SetTheme(crate::settings::ThemeChoice),
     /// Draws the interface in the platform's font or in the bundled Inter.

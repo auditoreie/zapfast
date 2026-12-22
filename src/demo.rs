@@ -3377,6 +3377,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.settings.custom_theme_cache = Some(theme);
                 app.page = Page::Settings;
             }
+            #[cfg(feature = "upstream-updater")]
             "update" | "update-downloading" | "update-ready" | "update-failed"
             | "update-managed" => {
                 use crate::updates::{DownloadState, Installation, Kind, Prepared};
@@ -10694,10 +10695,15 @@ mod tests {
             "wallpaper,wallpaper-image,light",
             "wallpaper,theme=Nord.json",
             "wallpaper-image",
+            #[cfg(feature = "upstream-updater")]
             "update",
+            #[cfg(feature = "upstream-updater")]
             "update-downloading",
+            #[cfg(feature = "upstream-updater")]
             "update-ready",
+            #[cfg(feature = "upstream-updater")]
             "update-failed",
+            #[cfg(feature = "upstream-updater")]
             "update-managed",
             "themes",
             "settings,omarchy",

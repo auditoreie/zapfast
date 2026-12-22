@@ -716,7 +716,7 @@ impl Default for Settings {
             download_folder: None,
             keep_chats_archived: true,
             proxy: String::new(),
-            check_for_updates: true,
+            check_for_updates: false,
             download_updates_automatically: false,
             save_contacts_to_phone: true,
             voice_speed: 1.0,
@@ -815,6 +815,11 @@ impl Settings {
                 Ok(mut settings) => {
                     settings.migrate();
                     settings.fold_legacy_media_pause();
+                    #[cfg(not(feature = "upstream-updater"))]
+                    {
+                        settings.check_for_updates = false;
+                        settings.download_updates_automatically = false;
+                    }
                     if let Some(code) = settings.chat_lock_code.take() {
                         settings.set_chat_lock_code(Some(&code));
                         if let Err(error) = settings.save(path) {
@@ -1231,7 +1236,7 @@ mod tests {
             serde_json::from_str(r#"{"theme":"light","future_field":1}"#).expect("parses");
         assert_eq!(parsed.theme, ThemeChoice::Light);
         assert!(parsed.enter_sends);
-        assert!(parsed.check_for_updates);
+        assert!(!parsed.check_for_updates);
         assert!(!parsed.download_updates_automatically);
         assert!(parsed.show_wallpaper);
         assert_eq!(parsed.wallpaper_color, WallpaperColor::Theme);
@@ -1241,6 +1246,21 @@ mod tests {
         assert_eq!(parsed.window_x, None);
         assert_eq!(parsed.window_y, None);
         assert!(!parsed.window_maximized);
+    }
+
+    #[cfg(not(feature = "upstream-updater"))]
+    #[test]
+    fn load_forces_upstream_updater_off_without_feature() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(
+            &path,
+            r#"{"check_for_updates":true,"download_updates_automatically":true}"#,
+        )
+        .unwrap();
+        let loaded = Settings::load(&path);
+        assert!(!loaded.check_for_updates);
+        assert!(!loaded.download_updates_automatically);
     }
 
     #[test]

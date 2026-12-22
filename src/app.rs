@@ -889,12 +889,19 @@ pub struct App {
     /// dialogs, playback, or read state.
     events_hidden: bool,
     /// A newer release than this build, once GitHub has said so.
+    #[cfg(feature = "upstream-updater")]
     pub update: Option<crate::updates::Release>,
+    #[cfg(feature = "upstream-updater")]
     last_update_check: Option<Instant>,
+    #[cfg(feature = "upstream-updater")]
     pub show_update: bool,
+    #[cfg(feature = "upstream-updater")]
     pub update_download: crate::updates::DownloadState,
+    #[cfg(feature = "upstream-updater")]
     pub update_support: Option<Result<crate::updates::Installation, String>>,
+    #[cfg(feature = "upstream-updater")]
     update_inspecting: bool,
+    #[cfg(feature = "upstream-updater")]
     pub update_arguments: Vec<String>,
     /// Whether to scroll the conversation to its newest message.
     pub scroll_to_bottom: bool,
@@ -1858,12 +1865,19 @@ impl App {
             prefilled: None,
             deferred_account_actions: Vec::new(),
             events_hidden: false,
+            #[cfg(feature = "upstream-updater")]
             update: None,
+            #[cfg(feature = "upstream-updater")]
             last_update_check: None,
+            #[cfg(feature = "upstream-updater")]
             show_update: false,
+            #[cfg(feature = "upstream-updater")]
             update_download: Default::default(),
+            #[cfg(feature = "upstream-updater")]
             update_support: None,
+            #[cfg(feature = "upstream-updater")]
             update_inspecting: false,
+            #[cfg(feature = "upstream-updater")]
             update_arguments: Vec::new(),
             scroll_to_bottom: true,
             scroll_to_bottom_forced: false,
@@ -5585,6 +5599,7 @@ impl App {
                     }
                 }
             }
+            #[cfg(feature = "upstream-updater")]
             Event::UpdateAvailable { version, url } => {
                 let notice = crate::updates::Release {
                     version,
@@ -5599,21 +5614,25 @@ impl App {
                 }
                 self.update = Some(notice);
             }
+            #[cfg(feature = "upstream-updater")]
             Event::UpdateSupport(result) => {
                 self.update_support = Some(result);
                 self.update_inspecting = false;
                 self.maybe_download_update();
             }
+            #[cfg(feature = "upstream-updater")]
             Event::UpdateProgress { received, total } => {
                 self.update_download =
                     crate::updates::DownloadState::Downloading { received, total };
             }
+            #[cfg(feature = "upstream-updater")]
             Event::UpdateDownloaded(result) => {
                 self.update_download = match result {
                     Ok(prepared) => crate::updates::DownloadState::Ready(prepared),
                     Err(error) => crate::updates::DownloadState::Failed(error),
                 };
             }
+            #[cfg(feature = "upstream-updater")]
             Event::UpdateInstalling(result) => match result {
                 Ok(()) => self.actions.push(Action::Quit),
                 Err(error) => self.update_download = crate::updates::DownloadState::Failed(error),
@@ -7813,16 +7832,19 @@ impl App {
         self.toasts.retain(|toast| {
             toast.kind == ToastKind::Error || toast.created.elapsed() < INFO_TOAST_LIFETIME
         });
-        if self.settings.check_for_updates
-            && !self.backend.is_offline()
-            && self
-                .last_update_check
-                .is_none_or(|at| at.elapsed() >= crate::updates::CHECK_INTERVAL)
+        #[cfg(feature = "upstream-updater")]
         {
-            self.last_update_check = Some(now);
-            self.backend.send(Command::CheckForUpdates);
+            if self.settings.check_for_updates
+                && !self.backend.is_offline()
+                && self
+                    .last_update_check
+                    .is_none_or(|at| at.elapsed() >= crate::updates::CHECK_INTERVAL)
+            {
+                self.last_update_check = Some(now);
+                self.backend.send(Command::CheckForUpdates);
+            }
+            self.maybe_download_update();
         }
-        self.maybe_download_update();
         if self.settings_dirty && self.last_settings_save.elapsed() > SETTINGS_SAVE_DELAY {
             self.save_settings();
         }
@@ -7862,6 +7884,19 @@ impl App {
         }
     }
 
+    /// Whether the upstream update dialog is currently open.
+    pub fn update_open(&self) -> bool {
+        #[cfg(feature = "upstream-updater")]
+        {
+            self.show_update
+        }
+        #[cfg(not(feature = "upstream-updater"))]
+        {
+            false
+        }
+    }
+
+    #[cfg(feature = "upstream-updater")]
     fn inspect_update(&mut self) {
         if self.update_support.is_none() && !self.update_inspecting {
             self.update_inspecting = true;
@@ -7869,6 +7904,7 @@ impl App {
         }
     }
 
+    #[cfg(feature = "upstream-updater")]
     fn maybe_download_update(&mut self) {
         if !self.settings.check_for_updates
             || !self.settings.download_updates_automatically
@@ -7883,6 +7919,7 @@ impl App {
         }
     }
 
+    #[cfg(feature = "upstream-updater")]
     fn download_update(&mut self) {
         if !matches!(
             self.update_download,
@@ -10728,12 +10765,16 @@ impl App {
                 }
                 self.request_chat_search();
             }
+            #[cfg(feature = "upstream-updater")]
             Action::ShowUpdate => {
                 self.show_update = self.update.is_some();
                 self.inspect_update();
             }
+            #[cfg(feature = "upstream-updater")]
             Action::CloseUpdate => self.show_update = false,
+            #[cfg(feature = "upstream-updater")]
             Action::DownloadUpdate => self.download_update(),
+            #[cfg(feature = "upstream-updater")]
             Action::InstallUpdate => {
                 if matches!(
                     self.update_download,
@@ -13224,7 +13265,7 @@ impl App {
             && self.reaction_target.is_none()
             && self.recording.is_none()
             && !egui::Popup::is_any_open(ctx)
-            && !self.show_update
+            && !self.update_open()
             && self
                 .open_chat
                 .as_deref()
@@ -17877,7 +17918,7 @@ mod tests {
     fn sleeping_and_quitting_wait_for_the_settings_to_reach_the_disk() {
         let root = tempfile::tempdir().unwrap();
         let (mut app, _events) = App::headless(AppDirs::under(root.path()), Settings::default());
-        app.settings.check_for_updates = false;
+        app.settings.enter_sends = false;
         app.mark_settings_dirty();
         app.account_mut().settings.history_prefetch = true;
         app.account_mut().mark_settings_dirty();
@@ -17885,14 +17926,14 @@ mod tests {
             fastframe_power::Ack::default(),
         ));
         app.handle_power();
-        assert!(!Settings::load(&app.dirs.settings_file()).check_for_updates);
+        assert!(!Settings::load(&app.dirs.settings_file()).enter_sends);
         let account_file = app.account().dirs.settings_file();
         assert!(crate::settings::AccountSettings::load(&account_file).history_prefetch);
 
-        app.settings.check_for_updates = true;
+        app.settings.enter_sends = true;
         app.mark_settings_dirty();
         app.shutdown();
-        assert!(Settings::load(&app.dirs.settings_file()).check_for_updates);
+        assert!(Settings::load(&app.dirs.settings_file()).enter_sends);
     }
 
     /// The window's geometry is remembered in the logic pass, which eframe
@@ -21469,6 +21510,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "upstream-updater")]
     #[test]
     fn automatic_updates_require_opt_in_and_explicit_restart() {
         use crate::updates::{DownloadState, Installation, Kind, Prepared};

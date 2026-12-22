@@ -9545,6 +9545,7 @@ impl Worker {
                 });
                 self.emit(Event::InviteJoined { code, result });
             }
+            #[cfg(feature = "upstream-updater")]
             Command::InspectUpdate => {
                 let events = self.events.clone();
                 let waker = self.waker.clone();
@@ -9558,6 +9559,7 @@ impl Worker {
                     waker.wake();
                 });
             }
+            #[cfg(feature = "upstream-updater")]
             Command::DownloadUpdate { release, source } => {
                 let events = self.events.clone();
                 let waker = self.waker.clone();
@@ -9577,6 +9579,7 @@ impl Worker {
                     waker.wake();
                 });
             }
+            #[cfg(feature = "upstream-updater")]
             Command::InstallUpdate {
                 prepared,
                 arguments,
@@ -9591,6 +9594,7 @@ impl Worker {
                     waker.wake();
                 });
             }
+            #[cfg(feature = "upstream-updater")]
             Command::CheckForUpdates => {
                 let events = self.events.clone();
                 let waker = self.waker.clone();
