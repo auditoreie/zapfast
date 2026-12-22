@@ -270,6 +270,43 @@ fn unlock(connection: Connection, key: &[u8; 32]) -> Result<Connection> {
     Ok(connection)
 }
 
+/// Restricts an existing file's permissions to owner-only (`0o600`) on Unix.
+pub fn restrict_private_file(path: &Path) -> std::io::Result<()> {
+    if !path.try_exists()? {
+        return Ok(());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
+/// Ensures `path` exists with owner-only (`0o600`) permissions on Unix.
+pub fn ensure_private_file(path: &Path) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    if path.try_exists()? {
+        return restrict_private_file(path);
+    }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    match options.open(path) {
+        Ok(file) => file.sync_all(),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            restrict_private_file(path)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 fn private_file(path: &Path) -> Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);

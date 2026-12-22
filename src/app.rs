@@ -1625,6 +1625,25 @@ impl App {
         (app, events)
     }
 
+    /// Collects pending backend startup permits, active account first so
+    /// multi-account startup staggering never delays the account on screen.
+    pub fn take_startups(&mut self) -> Vec<tokio::sync::oneshot::Sender<()>> {
+        let mut startups = Vec::new();
+        if let Some(active) = self.accounts.get_mut(self.active)
+            && let Some(startup) = active.backend.take_startup()
+        {
+            startups.push(startup);
+        }
+        for (index, account) in self.accounts.iter_mut().enumerate() {
+            if index != self.active
+                && let Some(startup) = account.backend.take_startup()
+            {
+                startups.push(startup);
+            }
+        }
+        startups
+    }
+
     /// Starts without a window (`--start-hidden`). The link and the archive
     /// start now: they otherwise wait for a first frame, which a hidden start
     /// only draws once the tray or another launch shows the window.
@@ -1635,11 +1654,7 @@ impl App {
         if let Some(tray) = &mut self.tray {
             tray.create_item();
         }
-        for account in &mut self.accounts {
-            if let Some(startup) = account.backend.take_startup() {
-                let _ = startup.send(());
-            }
-        }
+        crate::backend::release_startups(self.take_startups());
     }
 
     #[cfg_attr(not(test), expect(dead_code))]

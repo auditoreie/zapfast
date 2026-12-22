@@ -4,22 +4,51 @@
 //! Its new migration drops an unused column that 0.14 still writes. Retain that
 //! column after migration, without reading or rewriting any stored secrets.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OpenFlags};
 use whatsapp_rust::store::SqliteStore;
 
+fn sidecar_path(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+fn restrict_session_sidecars(path: &Path) -> std::io::Result<()> {
+    for suffix in ["-wal", "-shm"] {
+        crate::archive::restrict_private_file(&sidecar_path(path, suffix))?;
+    }
+    Ok(())
+}
+
+fn harden_session_files(path: &Path) -> std::io::Result<()> {
+    crate::archive::ensure_private_file(path)?;
+    restrict_session_sidecars(path)
+}
+
 pub(super) async fn open(locale: crate::i18n::Locale, path: &Path) -> Result<SqliteStore> {
-    let store = SqliteStore::open(&path.to_string_lossy()).await;
-    let path = path.to_owned();
-    // Also repair after a later migration fails, before returning its error.
-    tokio::task::spawn_blocking(move || preserve_legacy_column(&path))
+    let pre_path = path.to_owned();
+    tokio::task::spawn_blocking(move || harden_session_files(&pre_path))
         .await
         .context(crate::i18n::gettext(
             locale,
             "Device store compatibility task failed",
         ))??;
+    let store = SqliteStore::open(&path.to_string_lossy()).await;
+    let path = path.to_owned();
+    // Also repair after a later migration fails, before returning its error.
+    tokio::task::spawn_blocking(move || {
+        let result = preserve_legacy_column(&path);
+        restrict_session_sidecars(&path)?;
+        result
+    })
+    .await
+    .context(crate::i18n::gettext(
+        locale,
+        "Device store compatibility task failed",
+    ))??;
     store.context(crate::i18n::gettext(
         locale,
         "Could not open the device store",
@@ -73,5 +102,28 @@ mod tests {
                 .unwrap(),
             1
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn harden_session_files_restricts_database_and_sidecars_to_owner() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("session.db");
+        let wal = sidecar_path(&path, "-wal");
+        let shm = sidecar_path(&path, "-shm");
+        std::fs::write(&wal, b"wal").unwrap();
+        std::fs::write(&shm, b"shm").unwrap();
+        for sidecar in [&wal, &shm] {
+            std::fs::set_permissions(sidecar, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        harden_session_files(&path).unwrap();
+        for file in [&path, &wal, &shm] {
+            assert_eq!(
+                std::fs::metadata(file).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
     }
 }

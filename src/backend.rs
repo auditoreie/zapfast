@@ -116,6 +116,16 @@ mod tests {
     }
 
     #[test]
+    fn startup_delay_staggers_additional_accounts() {
+        assert_eq!(super::startup_delay(0), std::time::Duration::ZERO);
+        assert_eq!(super::startup_delay(1), super::MULTI_ACCOUNT_STARTUP_STAGGER);
+        assert_eq!(
+            super::startup_delay(2),
+            super::MULTI_ACCOUNT_STARTUP_STAGGER * 2
+        );
+    }
+
+    #[test]
     fn link_logs_redact_pairing_credentials() {
         let qr = "qr-payload-that-links-an-account";
         let code = "12345678";
@@ -1962,6 +1972,41 @@ pub struct Backend {
     demo_waker: Waker,
 }
 
+/// Delay added per additional account at startup so multiple accounts do not
+/// trigger simultaneous initial syncs from the same IP.
+pub const MULTI_ACCOUNT_STARTUP_STAGGER: Duration = Duration::from_secs(4);
+
+/// Startup delay for the `index`-th account being released (0-based).
+pub const fn startup_delay(index: usize) -> Duration {
+    Duration::from_secs(
+        MULTI_ACCOUNT_STARTUP_STAGGER
+            .as_secs()
+            .saturating_mul(index as u64),
+    )
+}
+
+/// Releases backend startup permits, starting the first immediately and
+/// staggering any additional accounts by [`MULTI_ACCOUNT_STARTUP_STAGGER`].
+pub fn release_startups(startups: Vec<tokio::sync::oneshot::Sender<()>>) {
+    let mut iter = startups.into_iter();
+    let Some(first) = iter.next() else {
+        return;
+    };
+    let _ = first.send(());
+    let rest: Vec<_> = iter.collect();
+    if rest.is_empty() {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("zapfast-stagger".to_owned())
+        .spawn(move || {
+            for startup in rest {
+                std::thread::sleep(MULTI_ACCOUNT_STARTUP_STAGGER);
+                let _ = startup.send(());
+            }
+        });
+}
+
 impl Backend {
     /// `locale` is the interface's language from the first moment: the worker
     /// opens the archive and links before it reads its first command, and it
@@ -1969,16 +2014,17 @@ impl Backend {
     pub fn spawn(dirs: AccountDirs, locale: crate::i18n::Locale, waker: Waker) -> Self {
         let (command_tx, command_rx) = mpsc::unbounded_channel();
         let (event_tx, event_rx) = std::sync::mpsc::channel();
+        let account_id = dirs.id.as_str().to_owned();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
-            .thread_name("zapfast-runtime")
+            .thread_name(format!("zapfast-rt-{account_id}"))
             .enable_all()
             .build()
             .expect("unable to start the async runtime");
         let worker_commands = command_tx.clone();
         let (startup, started) = tokio::sync::oneshot::channel();
         let thread = std::thread::Builder::new()
-            .name("zapfast-backend".to_string())
+            .name(format!("zapfast-bg-{account_id}"))
             .spawn(move || {
                 runtime.block_on(async move {
                     if started.await.is_ok() {

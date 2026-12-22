@@ -908,11 +908,7 @@ impl Shell {
         app.frame_ui(ui);
         #[cfg(target_os = "macos")]
         app.match_window_transparency(ui.ctx(), self.transparent);
-        let startups: Vec<_> = app
-            .accounts
-            .iter_mut()
-            .filter_map(|account| account.backend.take_startup())
-            .collect();
+        let startups = app.take_startups();
         #[cfg(feature = "upstream-updater")]
         if let Some(receipt) = self.update_receipt.take() {
             std::thread::spawn(move || {
@@ -920,19 +916,13 @@ impl Shell {
                     log::warn!("could not acknowledge the update: {error:#}");
                     return;
                 }
-                for startup in startups {
-                    let _ = startup.send(());
-                }
+                zapfast::backend::release_startups(startups);
             });
         } else {
-            for startup in startups {
-                let _ = startup.send(());
-            }
+            zapfast::backend::release_startups(startups);
         }
         #[cfg(not(feature = "upstream-updater"))]
-        for startup in startups {
-            let _ = startup.send(());
-        }
+        zapfast::backend::release_startups(startups);
         #[cfg(feature = "demo")]
         match self.tour.as_mut() {
             Some(tour) => tour.observe(app, ui.ctx()),
