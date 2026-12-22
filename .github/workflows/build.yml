@@ -26,7 +26,7 @@ jobs:
   verify:
     name: Format, clippy, and tests (Linux)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -35,7 +35,7 @@ jobs:
       - name: Install Linux GUI build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get install -y \
             libxkbcommon-dev libwayland-dev libgl1-mesa-dev \
             libasound2-dev libpipewire-0.3-dev clang libclang-dev cmake perl
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -43,10 +43,14 @@ jobs:
           key: verify-v1
       - name: Check formatting
         run: cargo fmt --all --check
-      - name: Run clippy
+      - name: Run clippy (default features)
         run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Run tests
+      - name: Run clippy (all features)
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - name: Run tests (default features)
         run: cargo test --locked --all-targets
+      - name: Run tests (all features)
+        run: cargo test --locked --all-targets --all-features
 
   build-macos-arm64:
     name: Build macOS (arm64)
