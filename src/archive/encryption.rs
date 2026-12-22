@@ -285,7 +285,9 @@ pub fn restrict_private_file(path: &Path) -> std::io::Result<()> {
 
 /// Ensures `path` exists with owner-only (`0o600`) permissions on Unix.
 pub fn ensure_private_file(path: &Path) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
         fs::create_dir_all(parent)?;
     }
     if path.try_exists()? {

@@ -7258,6 +7258,12 @@ impl App {
     /// link is gone. Returns how long until the pause ends, for a repaint
     /// then, while one is running.
     pub(crate) fn watch_link_preview(&mut self, now: f64) -> Option<Duration> {
+        if !self.settings.fetch_link_previews {
+            self.preview_typed_at = None;
+            self.preview_seen = None;
+            self.composer_preview = None;
+            return None;
+        }
         let unchanged = self
             .preview_seen
             .as_ref()
@@ -17928,7 +17934,7 @@ mod tests {
                 .unwrap();
             Ok(())
         });
-        app.settings.check_for_updates = false;
+        app.settings.enter_sends = false;
         app.save_settings();
         assert!(writes.try_recv().is_err(), "nothing written yet");
         release.send(()).unwrap();
@@ -17937,7 +17943,7 @@ mod tests {
         assert_eq!(path, app.dirs.settings_file());
         assert_eq!(access, fastframe_file::Access::Default);
         let saved: serde_json::Value = serde_json::from_slice(&contents).unwrap();
-        assert_eq!(saved["check_for_updates"], false);
+        assert_eq!(saved["enter_sends"], false);
     }
 
     /// Settings and account settings waiting for their save are on the disk
@@ -21549,14 +21555,21 @@ mod tests {
             url: "https://github.com/crmne/zapfast/releases/latest".into(),
             published_at: None,
         });
-        app.update_support = Some(Err("Use your package manager".into()));
-        app.settings.download_updates_automatically = true;
-        app.maybe_download_update();
-        assert!(matches!(app.update_download, DownloadState::Idle));
         let installation = Installation {
             executable: PathBuf::from("/fixture/zapfast"),
             kind: Kind::Portable,
         };
+        app.update_support = Some(Ok(installation.clone()));
+        app.settings.download_updates_automatically = true;
+        assert!(!app.settings.check_for_updates);
+        app.maybe_download_update();
+        assert!(matches!(app.update_download, DownloadState::Idle));
+
+        app.settings.check_for_updates = true;
+        app.update_support = Some(Err("Use your package manager".into()));
+        app.settings.download_updates_automatically = true;
+        app.maybe_download_update();
+        assert!(matches!(app.update_download, DownloadState::Idle));
         app.update_support = Some(Ok(installation.clone()));
         app.settings.download_updates_automatically = false;
         app.maybe_download_update();
@@ -24327,6 +24340,7 @@ mod tests {
     fn composer_preview_hidden_answer_leaves_other_account_alone() {
         let directory = tempfile::tempdir().unwrap();
         let (mut app, _hidden_commands) = two_accounts(directory.path());
+        app.settings.fetch_link_previews = true;
         let (backend, mut commands) = Backend::recording();
         app.backend = backend;
         app.chats
@@ -24492,6 +24506,8 @@ mod tests {
         app.chats
             .push(Chat::new(PREVIEW_CHAT.into(), "Fixture".into()));
         app.open_chat = Some(PREVIEW_CHAT.into());
+        app.composer = "hi https://ex.com/a".into();
+        assert_eq!(app.watch_link_preview(0.0), None);
         rest_on(&mut app, "hi https://ex.com/a", 0.0);
         assert!(preview_fetches(&mut commands).is_empty());
         events

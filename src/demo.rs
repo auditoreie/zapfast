@@ -4015,6 +4015,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             // and shown.
             "link-preview" | "link-preview-loading" => {
                 const LINK: &str = "https://spotifast.rocks/";
+                app.settings.fetch_link_previews = true;
                 app.open_chat = Some(SAMPLES[0].id.to_owned());
                 app.composer = format!("Have you tried {LINK} yet?");
                 app.composer_preview = Some(crate::app::ComposerPreview {

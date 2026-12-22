@@ -17,7 +17,7 @@ fn sidecar_path(path: &Path, suffix: &str) -> PathBuf {
 }
 
 fn restrict_session_sidecars(path: &Path) -> std::io::Result<()> {
-    for suffix in ["-wal", "-shm"] {
+    for suffix in ["-wal", "-shm", "-journal"] {
         crate::archive::restrict_private_file(&sidecar_path(path, suffix))?;
     }
     Ok(())
@@ -113,13 +113,15 @@ mod tests {
         let path = directory.path().join("session.db");
         let wal = sidecar_path(&path, "-wal");
         let shm = sidecar_path(&path, "-shm");
+        let journal = sidecar_path(&path, "-journal");
         std::fs::write(&wal, b"wal").unwrap();
         std::fs::write(&shm, b"shm").unwrap();
-        for sidecar in [&wal, &shm] {
+        std::fs::write(&journal, b"journal").unwrap();
+        for sidecar in [&wal, &shm, &journal] {
             std::fs::set_permissions(sidecar, std::fs::Permissions::from_mode(0o644)).unwrap();
         }
         harden_session_files(&path).unwrap();
-        for file in [&path, &wal, &shm] {
+        for file in [&path, &wal, &shm, &journal] {
             assert_eq!(
                 std::fs::metadata(file).unwrap().permissions().mode() & 0o777,
                 0o600
