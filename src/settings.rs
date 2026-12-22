@@ -467,6 +467,10 @@ pub struct Settings {
     /// Download attachments when they enter view instead of on click.
     #[serde(alias = "auto_download_images")]
     pub auto_download: bool,
+    /// Fetch title, description, and thumbnail from linked web pages while
+    /// composing a message. Off by default to avoid contacting third-party
+    /// hosts without explicit opt-in.
+    pub fetch_link_previews: bool,
     /// Show the default doodle wallpaper behind conversations.
     pub show_wallpaper: bool,
     /// Colour selected in the wallpaper picker.
@@ -698,6 +702,7 @@ impl Default for Settings {
             send_read_receipts: true,
             send_typing: true,
             auto_download: true,
+            fetch_link_previews: false,
             show_wallpaper: true,
             wallpaper_color: WallpaperColor::Theme,
             dark_wallpaper_color: WallpaperColor::Theme,
@@ -716,7 +721,7 @@ impl Default for Settings {
             download_folder: None,
             keep_chats_archived: true,
             proxy: String::new(),
-            check_for_updates: true,
+            check_for_updates: false,
             download_updates_automatically: false,
             save_contacts_to_phone: true,
             voice_speed: 1.0,
@@ -815,6 +820,11 @@ impl Settings {
                 Ok(mut settings) => {
                     settings.migrate();
                     settings.fold_legacy_media_pause();
+                    #[cfg(not(feature = "upstream-updater"))]
+                    {
+                        settings.check_for_updates = false;
+                        settings.download_updates_automatically = false;
+                    }
                     if let Some(code) = settings.chat_lock_code.take() {
                         settings.set_chat_lock_code(Some(&code));
                         if let Err(error) = settings.save(path) {
@@ -1231,7 +1241,8 @@ mod tests {
             serde_json::from_str(r#"{"theme":"light","future_field":1}"#).expect("parses");
         assert_eq!(parsed.theme, ThemeChoice::Light);
         assert!(parsed.enter_sends);
-        assert!(parsed.check_for_updates);
+        assert!(!parsed.fetch_link_previews);
+        assert!(!parsed.check_for_updates);
         assert!(!parsed.download_updates_automatically);
         assert!(parsed.show_wallpaper);
         assert_eq!(parsed.wallpaper_color, WallpaperColor::Theme);
@@ -1241,6 +1252,21 @@ mod tests {
         assert_eq!(parsed.window_x, None);
         assert_eq!(parsed.window_y, None);
         assert!(!parsed.window_maximized);
+    }
+
+    #[cfg(not(feature = "upstream-updater"))]
+    #[test]
+    fn load_forces_upstream_updater_off_without_feature() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(
+            &path,
+            r#"{"check_for_updates":true,"download_updates_automatically":true}"#,
+        )
+        .unwrap();
+        let loaded = Settings::load(&path);
+        assert!(!loaded.check_for_updates);
+        assert!(!loaded.download_updates_automatically);
     }
 
     #[test]

@@ -116,6 +116,43 @@ mod tests {
     }
 
     #[test]
+    fn backend_shutdown_does_not_wait_for_pending_stagger_permit() {
+        let directory = tempfile::tempdir().unwrap();
+        let dirs = crate::paths::AppDirs::under(directory.path());
+        let mut backend = super::Backend::spawn(
+            dirs.as_account(),
+            crate::i18n::Locale::default(),
+            super::Waker::default(),
+        );
+        // Simulate `release_startups` still holding the startup permit during
+        // the multi-account stagger delay.
+        let held_permit = backend.take_startup().expect("startup permit");
+        let started = std::time::Instant::now();
+        backend.shutdown();
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "shutdown waited for the staggered startup permit"
+        );
+        assert!(held_permit.is_closed());
+        assert!(held_permit.send(()).is_err());
+        assert!(!dirs.session_db().exists());
+        assert!(!dirs.archive_db().exists());
+    }
+
+    #[test]
+    fn startup_delay_staggers_additional_accounts() {
+        assert_eq!(super::startup_delay(0), std::time::Duration::ZERO);
+        assert_eq!(
+            super::startup_delay(1),
+            super::MULTI_ACCOUNT_STARTUP_STAGGER
+        );
+        assert_eq!(
+            super::startup_delay(2),
+            super::MULTI_ACCOUNT_STARTUP_STAGGER * 2
+        );
+    }
+
+    #[test]
     fn link_logs_redact_pairing_credentials() {
         let qr = "qr-payload-that-links-an-account";
         let code = "12345678";
@@ -1328,12 +1365,16 @@ pub enum Command {
         result: Result<(ChatId, bool), String>,
     },
     /// Ask GitHub whether a newer release exists.
+    #[cfg(feature = "upstream-updater")]
     CheckForUpdates,
+    #[cfg(feature = "upstream-updater")]
     InspectUpdate,
+    #[cfg(feature = "upstream-updater")]
     DownloadUpdate {
         release: crate::updates::Release,
         source: crate::updates::Source,
     },
+    #[cfg(feature = "upstream-updater")]
     InstallUpdate {
         prepared: Box<crate::updates::Prepared>,
         arguments: Vec<String>,
@@ -1767,16 +1808,21 @@ pub enum Event {
     /// A decoded image ready to be written to the clipboard on the interface thread.
     ClipboardImage(Result<crate::model::DecodedImage, String>),
     /// A newer release than this build exists.
+    #[cfg(feature = "upstream-updater")]
     UpdateAvailable {
         version: String,
         url: String,
     },
+    #[cfg(feature = "upstream-updater")]
     UpdateSupport(Result<crate::updates::Installation, String>),
+    #[cfg(feature = "upstream-updater")]
     UpdateProgress {
         received: u64,
         total: u64,
     },
+    #[cfg(feature = "upstream-updater")]
     UpdateDownloaded(Result<Box<crate::updates::Prepared>, String>),
+    #[cfg(feature = "upstream-updater")]
     UpdateInstalling(Result<(), String>),
     /// A send was refused before anything left this computer. It returns
     /// what was being sent so the user loses neither text nor a recording.
@@ -1953,26 +1999,102 @@ pub struct Backend {
     demo_waker: Waker,
 }
 
+/// Delay added per additional account at startup so multiple accounts do not
+/// trigger simultaneous initial syncs from the same IP.
+pub const MULTI_ACCOUNT_STARTUP_STAGGER: Duration = Duration::from_secs(4);
+
+/// Startup delay for the `index`-th account being released (0-based).
+pub const fn startup_delay(index: usize) -> Duration {
+    Duration::from_secs(
+        MULTI_ACCOUNT_STARTUP_STAGGER
+            .as_secs()
+            .saturating_mul(index as u64),
+    )
+}
+
+/// Releases backend startup permits, starting the first immediately and
+/// staggering any additional accounts by [`MULTI_ACCOUNT_STARTUP_STAGGER`].
+pub fn release_startups(startups: Vec<tokio::sync::oneshot::Sender<()>>) {
+    let mut iter = startups.into_iter();
+    let Some(first) = iter.next() else {
+        return;
+    };
+    let _ = first.send(());
+    let rest: Vec<_> = iter.collect();
+    if rest.is_empty() {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("zapfast-stagger".to_owned())
+        .spawn(move || {
+            for startup in rest {
+                if startup.is_closed() {
+                    continue;
+                }
+                std::thread::sleep(MULTI_ACCOUNT_STARTUP_STAGGER);
+                let _ = startup.send(());
+            }
+        });
+}
+
+/// Waits for the startup permit while allowing `Command::Shutdown` (or channel
+/// closure) to abort startup immediately without waiting out multi-account
+/// staggering. Any other early commands are preserved in FIFO order.
+async fn wait_for_startup(
+    mut started: tokio::sync::oneshot::Receiver<()>,
+    command_rx: &mut mpsc::UnboundedReceiver<Command>,
+    worker_commands: &mpsc::UnboundedSender<Command>,
+) -> bool {
+    let mut pending = Vec::new();
+    loop {
+        tokio::select! {
+            biased;
+            result = &mut started => {
+                if result.is_err() {
+                    return false;
+                }
+                if !pending.is_empty() {
+                    while let Ok(command) = command_rx.try_recv() {
+                        if matches!(command, Command::Shutdown) {
+                            return false;
+                        }
+                        pending.push(command);
+                    }
+                    for command in pending {
+                        let _ = worker_commands.send(command);
+                    }
+                }
+                return true;
+            }
+            command = command_rx.recv() => match command {
+                Some(Command::Shutdown) | None => return false,
+                Some(other) => pending.push(other),
+            }
+        }
+    }
+}
+
 impl Backend {
     /// `locale` is the interface's language from the first moment: the worker
     /// opens the archive and links before it reads its first command, and it
     /// may have to say why that failed.
     pub fn spawn(dirs: AccountDirs, locale: crate::i18n::Locale, waker: Waker) -> Self {
-        let (command_tx, command_rx) = mpsc::unbounded_channel();
+        let (command_tx, mut command_rx) = mpsc::unbounded_channel();
         let (event_tx, event_rx) = std::sync::mpsc::channel();
+        let account_id = dirs.id.as_str().to_owned();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
-            .thread_name("zapfast-runtime")
+            .thread_name(format!("zapfast-rt-{account_id}"))
             .enable_all()
             .build()
             .expect("unable to start the async runtime");
         let worker_commands = command_tx.clone();
         let (startup, started) = tokio::sync::oneshot::channel();
         let thread = std::thread::Builder::new()
-            .name("zapfast-backend".to_string())
+            .name(format!("zapfast-bg-{account_id}"))
             .spawn(move || {
                 runtime.block_on(async move {
-                    if started.await.is_ok() {
+                    if wait_for_startup(started, &mut command_rx, &worker_commands).await {
                         worker::run(dirs, locale, event_tx, worker_commands, command_rx, waker)
                             .await;
                     }

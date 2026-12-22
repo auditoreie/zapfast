@@ -6,6 +6,8 @@
 //! handled before the command line is parsed, before the single-instance
 //! lock, and before any directory, log or setting is touched.
 
+#![cfg(feature = "upstream-updater")]
+
 use std::path::Path;
 use std::process::{Command, Output};
 

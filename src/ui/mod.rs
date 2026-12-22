@@ -31,6 +31,7 @@ pub mod picker;
 pub mod polls;
 pub mod rail;
 pub mod settings;
+#[cfg(feature = "upstream-updater")]
 pub mod update;
 pub mod updates;
 mod viewfinder;
@@ -67,7 +68,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let main_navigation = app.is_linked()
         && app.chat_view()
         && app.dialog.is_none()
-        && !app.show_update
+        && !app.update_open()
         && app.picker.is_none()
         && app.reaction_target.is_none()
         && app.recording.is_none()
@@ -98,6 +99,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         accounts::corner(app, ctx);
         dialogs::show(app, ctx);
         overlay::finish(ctx);
+        #[cfg(feature = "upstream-updater")]
         update::show(app, ctx);
         toasts(app, ctx);
         focus_ring(app, ctx);
@@ -121,6 +123,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     slide_shield(ctx, narrow, slide.is_some());
     focus::finish(ctx, main_navigation);
+    #[cfg(feature = "upstream-updater")]
     update::show(app, ctx);
     picker::show(app, ctx);
     dialogs::show(app, ctx);
@@ -395,7 +398,7 @@ fn central_frame(app: &App) -> Frame {
 fn history_buttons(app: &mut App, ctx: &egui::Context) {
     if app.image_preview.is_some()
         || app.dialog.is_some()
-        || app.show_update
+        || app.update_open()
         || app.picker.is_some()
         || app.reaction_target.is_some()
         || app.recording.is_some()
@@ -584,8 +587,9 @@ const BANNER_MIN_CONTENT: f32 = 320.0;
 
 fn banner(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
+    #[cfg(feature = "upstream-updater")]
     let update = app.update.clone();
-    let (icon, text, color, retry, download) = match &app.link {
+    let (icon, text, color, retry, show_update) = match &app.link {
         LinkStatus::Connected if app.syncing => (
             Icon::Refresh,
             match app.sync_percent {
@@ -597,8 +601,9 @@ fn banner(app: &mut App, ui: &mut egui::Ui) {
             },
             palette.accent,
             false,
-            None,
+            false,
         ),
+        #[cfg(feature = "upstream-updater")]
         LinkStatus::Connected if update.is_some() => {
             let update = update.as_ref().expect("checked above");
             (
@@ -607,7 +612,7 @@ fn banner(app: &mut App, ui: &mut egui::Ui) {
                     .replace("{version}", &update.version),
                 palette.accent,
                 false,
-                Some(update.url.clone()),
+                true,
             )
         }
         LinkStatus::Connected => return,
@@ -616,7 +621,7 @@ fn banner(app: &mut App, ui: &mut egui::Ui) {
             crate::i18n::gettext(app.locale, "Connecting to WhatsApp…").into_owned(),
             palette.secondary,
             false,
-            None,
+            false,
         ),
         LinkStatus::Disconnected { reason } => (
             Icon::WifiOff,
@@ -624,21 +629,21 @@ fn banner(app: &mut App, ui: &mut egui::Ui) {
                 .replace("{reason}", reason),
             palette.warning,
             true,
-            None,
+            false,
         ),
         LinkStatus::Failed(message) => (
             Icon::CircleAlert,
             message.clone(),
             palette.danger,
             true,
-            None,
+            false,
         ),
         LinkStatus::Unlinked { .. } | LinkStatus::LoggedOut => (
             Icon::Smartphone,
             crate::i18n::gettext(app.locale, "Not linked to a phone").into_owned(),
             palette.warning,
             false,
-            None,
+            false,
         ),
     };
     egui::Panel::top("banner")
@@ -661,11 +666,12 @@ fn banner(app: &mut App, ui: &mut egui::Ui) {
                 // sync must not redraw every message just to spin this icon.
                 theme::icon(ui, icon, 15.0, color);
                 theme::text(ui, text, theme::medium(13.0), palette.text);
-                if retry || download.is_some() {
+                if retry || show_update {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(room.right);
-                        if download.is_some() {
-                            if theme::soft_button(
+                        #[cfg(feature = "upstream-updater")]
+                        if show_update
+                            && theme::soft_button(
                                 ui,
                                 &palette,
                                 Some(Icon::ExternalLink),
@@ -673,17 +679,18 @@ fn banner(app: &mut App, ui: &mut egui::Ui) {
                                 false,
                             )
                             .clicked()
-                            {
-                                app.actions.push(Action::ShowUpdate);
-                            }
-                        } else if theme::soft_button(
-                            ui,
-                            &palette,
-                            Some(Icon::Refresh),
-                            &crate::i18n::gettext(app.locale, "Retry"),
-                            false,
-                        )
-                        .clicked()
+                        {
+                            app.actions.push(Action::ShowUpdate);
+                        }
+                        if !show_update
+                            && theme::soft_button(
+                                ui,
+                                &palette,
+                                Some(Icon::Refresh),
+                                &crate::i18n::gettext(app.locale, "Retry"),
+                                false,
+                            )
+                            .clicked()
                         {
                             app.actions.push(Action::Reconnect);
                         }

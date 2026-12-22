@@ -3377,6 +3377,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.settings.custom_theme_cache = Some(theme);
                 app.page = Page::Settings;
             }
+            #[cfg(feature = "upstream-updater")]
             "update" | "update-downloading" | "update-ready" | "update-failed"
             | "update-managed" => {
                 use crate::updates::{DownloadState, Installation, Kind, Prepared};
@@ -4014,6 +4015,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             // and shown.
             "link-preview" | "link-preview-loading" => {
                 const LINK: &str = "https://spotifast.rocks/";
+                app.settings.fetch_link_previews = true;
                 app.open_chat = Some(SAMPLES[0].id.to_owned());
                 app.composer = format!("Have you tried {LINK} yet?");
                 app.composer_preview = Some(crate::app::ComposerPreview {
@@ -10694,10 +10696,15 @@ mod tests {
             "wallpaper,wallpaper-image,light",
             "wallpaper,theme=Nord.json",
             "wallpaper-image",
+            #[cfg(feature = "upstream-updater")]
             "update",
+            #[cfg(feature = "upstream-updater")]
             "update-downloading",
+            #[cfg(feature = "upstream-updater")]
             "update-ready",
+            #[cfg(feature = "upstream-updater")]
             "update-failed",
+            #[cfg(feature = "upstream-updater")]
             "update-managed",
             "themes",
             "settings,omarchy",

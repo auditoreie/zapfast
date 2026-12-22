@@ -889,12 +889,19 @@ pub struct App {
     /// dialogs, playback, or read state.
     events_hidden: bool,
     /// A newer release than this build, once GitHub has said so.
+    #[cfg(feature = "upstream-updater")]
     pub update: Option<crate::updates::Release>,
+    #[cfg(feature = "upstream-updater")]
     last_update_check: Option<Instant>,
+    #[cfg(feature = "upstream-updater")]
     pub show_update: bool,
+    #[cfg(feature = "upstream-updater")]
     pub update_download: crate::updates::DownloadState,
+    #[cfg(feature = "upstream-updater")]
     pub update_support: Option<Result<crate::updates::Installation, String>>,
+    #[cfg(feature = "upstream-updater")]
     update_inspecting: bool,
+    #[cfg(feature = "upstream-updater")]
     pub update_arguments: Vec<String>,
     /// Whether to scroll the conversation to its newest message.
     pub scroll_to_bottom: bool,
@@ -1618,6 +1625,25 @@ impl App {
         (app, events)
     }
 
+    /// Collects pending backend startup permits, active account first so
+    /// multi-account startup staggering never delays the account on screen.
+    pub fn take_startups(&mut self) -> Vec<tokio::sync::oneshot::Sender<()>> {
+        let mut startups = Vec::new();
+        if let Some(active) = self.accounts.get_mut(self.active)
+            && let Some(startup) = active.backend.take_startup()
+        {
+            startups.push(startup);
+        }
+        for (index, account) in self.accounts.iter_mut().enumerate() {
+            if index != self.active
+                && let Some(startup) = account.backend.take_startup()
+            {
+                startups.push(startup);
+            }
+        }
+        startups
+    }
+
     /// Starts without a window (`--start-hidden`). The link and the archive
     /// start now: they otherwise wait for a first frame, which a hidden start
     /// only draws once the tray or another launch shows the window.
@@ -1628,11 +1654,7 @@ impl App {
         if let Some(tray) = &mut self.tray {
             tray.create_item();
         }
-        for account in &mut self.accounts {
-            if let Some(startup) = account.backend.take_startup() {
-                let _ = startup.send(());
-            }
-        }
+        crate::backend::release_startups(self.take_startups());
     }
 
     #[cfg_attr(not(test), expect(dead_code))]
@@ -1858,12 +1880,19 @@ impl App {
             prefilled: None,
             deferred_account_actions: Vec::new(),
             events_hidden: false,
+            #[cfg(feature = "upstream-updater")]
             update: None,
+            #[cfg(feature = "upstream-updater")]
             last_update_check: None,
+            #[cfg(feature = "upstream-updater")]
             show_update: false,
+            #[cfg(feature = "upstream-updater")]
             update_download: Default::default(),
+            #[cfg(feature = "upstream-updater")]
             update_support: None,
+            #[cfg(feature = "upstream-updater")]
             update_inspecting: false,
+            #[cfg(feature = "upstream-updater")]
             update_arguments: Vec::new(),
             scroll_to_bottom: true,
             scroll_to_bottom_forced: false,
@@ -5585,6 +5614,7 @@ impl App {
                     }
                 }
             }
+            #[cfg(feature = "upstream-updater")]
             Event::UpdateAvailable { version, url } => {
                 let notice = crate::updates::Release {
                     version,
@@ -5599,21 +5629,25 @@ impl App {
                 }
                 self.update = Some(notice);
             }
+            #[cfg(feature = "upstream-updater")]
             Event::UpdateSupport(result) => {
                 self.update_support = Some(result);
                 self.update_inspecting = false;
                 self.maybe_download_update();
             }
+            #[cfg(feature = "upstream-updater")]
             Event::UpdateProgress { received, total } => {
                 self.update_download =
                     crate::updates::DownloadState::Downloading { received, total };
             }
+            #[cfg(feature = "upstream-updater")]
             Event::UpdateDownloaded(result) => {
                 self.update_download = match result {
                     Ok(prepared) => crate::updates::DownloadState::Ready(prepared),
                     Err(error) => crate::updates::DownloadState::Failed(error),
                 };
             }
+            #[cfg(feature = "upstream-updater")]
             Event::UpdateInstalling(result) => match result {
                 Ok(()) => self.actions.push(Action::Quit),
                 Err(error) => self.update_download = crate::updates::DownloadState::Failed(error),
@@ -7224,6 +7258,12 @@ impl App {
     /// link is gone. Returns how long until the pause ends, for a repaint
     /// then, while one is running.
     pub(crate) fn watch_link_preview(&mut self, now: f64) -> Option<Duration> {
+        if !self.settings.fetch_link_previews {
+            self.preview_typed_at = None;
+            self.preview_seen = None;
+            self.composer_preview = None;
+            return None;
+        }
         let unchanged = self
             .preview_seen
             .as_ref()
@@ -7250,6 +7290,7 @@ impl App {
             .clone()
             .filter(|chat| {
                 self.editing.is_none()
+                    && self.settings.fetch_link_previews
                     && !self.link_previews_disabled
                     && self.chat(chat).is_some_and(Chat::can_send)
             })
@@ -7292,7 +7333,11 @@ impl App {
     /// The composer's preview while it belongs to `text` in `chat` of the
     /// account on screen, and previews may be shown.
     fn preview_for(&self, chat: &str, text: &str) -> Option<&ComposerPreview> {
-        if self.link_previews_disabled || self.editing.is_some() || !self.pending.is_empty() {
+        if !self.settings.fetch_link_previews
+            || self.link_previews_disabled
+            || self.editing.is_some()
+            || !self.pending.is_empty()
+        {
             return None;
         }
         let url = composer_link(text)?;
@@ -7319,7 +7364,7 @@ impl App {
         url: String,
         preview: Option<crate::model::ComposedPreview>,
     ) {
-        if self.events_hidden || self.link_previews_disabled {
+        if self.events_hidden || !self.settings.fetch_link_previews || self.link_previews_disabled {
             // An answer dropped for being hidden must not leave its card
             // loading: forget it and the text seen, so the pause runs and
             // asks again on return.
@@ -7341,6 +7386,8 @@ impl App {
                 {
                     self.preview_seen = None;
                 }
+            } else if !self.settings.fetch_link_previews {
+                self.composer_preview = None;
             }
             return;
         }
@@ -7813,16 +7860,19 @@ impl App {
         self.toasts.retain(|toast| {
             toast.kind == ToastKind::Error || toast.created.elapsed() < INFO_TOAST_LIFETIME
         });
-        if self.settings.check_for_updates
-            && !self.backend.is_offline()
-            && self
-                .last_update_check
-                .is_none_or(|at| at.elapsed() >= crate::updates::CHECK_INTERVAL)
+        #[cfg(feature = "upstream-updater")]
         {
-            self.last_update_check = Some(now);
-            self.backend.send(Command::CheckForUpdates);
+            if self.settings.check_for_updates
+                && !self.backend.is_offline()
+                && self
+                    .last_update_check
+                    .is_none_or(|at| at.elapsed() >= crate::updates::CHECK_INTERVAL)
+            {
+                self.last_update_check = Some(now);
+                self.backend.send(Command::CheckForUpdates);
+            }
+            self.maybe_download_update();
         }
-        self.maybe_download_update();
         if self.settings_dirty && self.last_settings_save.elapsed() > SETTINGS_SAVE_DELAY {
             self.save_settings();
         }
@@ -7862,6 +7912,19 @@ impl App {
         }
     }
 
+    /// Whether the upstream update dialog is currently open.
+    pub fn update_open(&self) -> bool {
+        #[cfg(feature = "upstream-updater")]
+        {
+            self.show_update
+        }
+        #[cfg(not(feature = "upstream-updater"))]
+        {
+            false
+        }
+    }
+
+    #[cfg(feature = "upstream-updater")]
     fn inspect_update(&mut self) {
         if self.update_support.is_none() && !self.update_inspecting {
             self.update_inspecting = true;
@@ -7869,6 +7932,7 @@ impl App {
         }
     }
 
+    #[cfg(feature = "upstream-updater")]
     fn maybe_download_update(&mut self) {
         if !self.settings.check_for_updates
             || !self.settings.download_updates_automatically
@@ -7883,6 +7947,7 @@ impl App {
         }
     }
 
+    #[cfg(feature = "upstream-updater")]
     fn download_update(&mut self) {
         if !matches!(
             self.update_download,
@@ -10728,12 +10793,16 @@ impl App {
                 }
                 self.request_chat_search();
             }
+            #[cfg(feature = "upstream-updater")]
             Action::ShowUpdate => {
                 self.show_update = self.update.is_some();
                 self.inspect_update();
             }
+            #[cfg(feature = "upstream-updater")]
             Action::CloseUpdate => self.show_update = false,
+            #[cfg(feature = "upstream-updater")]
             Action::DownloadUpdate => self.download_update(),
+            #[cfg(feature = "upstream-updater")]
             Action::InstallUpdate => {
                 if matches!(
                     self.update_download,
@@ -10873,7 +10942,13 @@ impl App {
                 self.search_hits.clear();
                 self.mark_settings_dirty();
             }
-            Action::SettingsChanged => self.mark_settings_dirty(),
+            Action::SettingsChanged => {
+                if !self.settings.fetch_link_previews {
+                    self.composer_preview = None;
+                    self.preview_seen = None;
+                }
+                self.mark_settings_dirty();
+            }
             Action::SetAccountPrivacy { kind, choice } => {
                 // The value lives on the phone: nothing is written without a
                 // connection and a snapshot to write against.
@@ -13224,7 +13299,7 @@ impl App {
             && self.reaction_target.is_none()
             && self.recording.is_none()
             && !egui::Popup::is_any_open(ctx)
-            && !self.show_update
+            && !self.update_open()
             && self
                 .open_chat
                 .as_deref()
@@ -17859,7 +17934,7 @@ mod tests {
                 .unwrap();
             Ok(())
         });
-        app.settings.check_for_updates = false;
+        app.settings.enter_sends = false;
         app.save_settings();
         assert!(writes.try_recv().is_err(), "nothing written yet");
         release.send(()).unwrap();
@@ -17868,7 +17943,7 @@ mod tests {
         assert_eq!(path, app.dirs.settings_file());
         assert_eq!(access, fastframe_file::Access::Default);
         let saved: serde_json::Value = serde_json::from_slice(&contents).unwrap();
-        assert_eq!(saved["check_for_updates"], false);
+        assert_eq!(saved["enter_sends"], false);
     }
 
     /// Settings and account settings waiting for their save are on the disk
@@ -17877,7 +17952,7 @@ mod tests {
     fn sleeping_and_quitting_wait_for_the_settings_to_reach_the_disk() {
         let root = tempfile::tempdir().unwrap();
         let (mut app, _events) = App::headless(AppDirs::under(root.path()), Settings::default());
-        app.settings.check_for_updates = false;
+        app.settings.enter_sends = false;
         app.mark_settings_dirty();
         app.account_mut().settings.history_prefetch = true;
         app.account_mut().mark_settings_dirty();
@@ -17885,14 +17960,14 @@ mod tests {
             fastframe_power::Ack::default(),
         ));
         app.handle_power();
-        assert!(!Settings::load(&app.dirs.settings_file()).check_for_updates);
+        assert!(!Settings::load(&app.dirs.settings_file()).enter_sends);
         let account_file = app.account().dirs.settings_file();
         assert!(crate::settings::AccountSettings::load(&account_file).history_prefetch);
 
-        app.settings.check_for_updates = true;
+        app.settings.enter_sends = true;
         app.mark_settings_dirty();
         app.shutdown();
-        assert!(Settings::load(&app.dirs.settings_file()).check_for_updates);
+        assert!(Settings::load(&app.dirs.settings_file()).enter_sends);
     }
 
     /// The window's geometry is remembered in the logic pass, which eframe
@@ -21469,6 +21544,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "upstream-updater")]
     #[test]
     fn automatic_updates_require_opt_in_and_explicit_restart() {
         use crate::updates::{DownloadState, Installation, Kind, Prepared};
@@ -21479,14 +21555,21 @@ mod tests {
             url: "https://github.com/crmne/zapfast/releases/latest".into(),
             published_at: None,
         });
-        app.update_support = Some(Err("Use your package manager".into()));
-        app.settings.download_updates_automatically = true;
-        app.maybe_download_update();
-        assert!(matches!(app.update_download, DownloadState::Idle));
         let installation = Installation {
             executable: PathBuf::from("/fixture/zapfast"),
             kind: Kind::Portable,
         };
+        app.update_support = Some(Ok(installation.clone()));
+        app.settings.download_updates_automatically = true;
+        assert!(!app.settings.check_for_updates);
+        app.maybe_download_update();
+        assert!(matches!(app.update_download, DownloadState::Idle));
+
+        app.settings.check_for_updates = true;
+        app.update_support = Some(Err("Use your package manager".into()));
+        app.settings.download_updates_automatically = true;
+        app.maybe_download_update();
+        assert!(matches!(app.update_download, DownloadState::Idle));
         app.update_support = Some(Ok(installation.clone()));
         app.settings.download_updates_automatically = false;
         app.maybe_download_update();
@@ -23970,6 +24053,7 @@ mod tests {
         std::sync::mpsc::Sender<Event>,
     ) {
         let mut app = app();
+        app.settings.fetch_link_previews = true;
         let (backend, commands, events) = Backend::recording_with_events();
         app.backend = backend;
         app.chats
@@ -24034,6 +24118,7 @@ mod tests {
     #[test]
     fn composer_preview_link_in_composer_requests_preview_after_pause() {
         let mut app = app();
+        app.settings.fetch_link_previews = true;
         let (backend, mut commands) = Backend::recording();
         app.backend = backend;
         app.chats
@@ -24255,6 +24340,7 @@ mod tests {
     fn composer_preview_hidden_answer_leaves_other_account_alone() {
         let directory = tempfile::tempdir().unwrap();
         let (mut app, _hidden_commands) = two_accounts(directory.path());
+        app.settings.fetch_link_previews = true;
         let (backend, mut commands) = Backend::recording();
         app.backend = backend;
         app.chats
@@ -24411,10 +24497,37 @@ mod tests {
         );
     }
 
+    #[test]
+    fn composer_preview_is_off_by_default_without_local_opt_in() {
+        let mut app = app();
+        assert!(!app.settings.fetch_link_previews);
+        let (backend, mut commands, events) = Backend::recording_with_events();
+        app.backend = backend;
+        app.chats
+            .push(Chat::new(PREVIEW_CHAT.into(), "Fixture".into()));
+        app.open_chat = Some(PREVIEW_CHAT.into());
+        app.composer = "hi https://ex.com/a".into();
+        assert_eq!(app.watch_link_preview(0.0), None);
+        rest_on(&mut app, "hi https://ex.com/a", 0.0);
+        assert!(preview_fetches(&mut commands).is_empty());
+        events
+            .send(Event::LinkPreview {
+                url: PREVIEW_URL.into(),
+                preview: Some(composed_preview(PREVIEW_URL)),
+            })
+            .unwrap();
+        app.handle_events();
+        assert!(app.composer_preview.is_none());
+        assert_eq!(app.current_preview(), None);
+        send_composer(&mut app);
+        assert_eq!(sent_preview(&mut commands), Some(None));
+    }
+
     /// The card sits above the composer's pill; its X dismisses it.
     #[test]
     fn composer_preview_card_is_drawn_above_the_pill_and_dismissed() {
         let mut app = app();
+        app.settings.fetch_link_previews = true;
         let (backend, mut commands, events) = Backend::recording_with_events();
         app.backend = backend;
         app.chats

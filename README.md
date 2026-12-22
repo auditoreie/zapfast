@@ -46,6 +46,49 @@ https://github.com/user-attachments/assets/2bf86b54-45fc-4add-8de7-c426c3cdad9b
 
 [Features](#your-chats-on-your-desktop) · [Install](#install) · [Link your phone](#link-your-phone) · [Help](#guides-and-help)
 
+## Fork da Auditore
+
+Este repositório é um fork privado mantido pela **Auditore** a partir do
+[`crmne/zapfast`](https://github.com/crmne/zapfast) (licença **MIT**, preservada
+integralmente).
+
+### Diferenças de privacidade, rede e operação (Fase 1)
+
+- **Auto-updater do upstream desligado por padrão:** checagens periódicas em
+  `api.github.com`, download automático e `fastframe_update::intercept` ficam
+  atrás da feature opcional `upstream-updater` (fora dos defaults). Mesmo com
+  um `settings.json` legado, `check_for_updates` e
+  `download_updates_automatically` são forçados para `false` sem a feature.
+- **Link Previews opt-in (`fetch_link_previews: false` por padrão):** colar
+  URLs no composer não faz requisições HTTP a servidores de terceiros sem
+  ativação explícita em **Settings → Privacy → Fetch link previews**. Quando
+  ligado, o `GuardedResolver` anti-SSRF permanece ativo.
+- **GIPHY inativo por padrão:** builds deste fork não embutem
+  `ZAPFAST_GIPHY_KEY`; o GIF picker permanece inativo enquanto nenhuma chave
+  for configurada manualmente em Settings.
+- **Hardening inicial de `session.db` e multi-conta:** no Unix, `session.db` e
+  seus sidecars (`-wal`, `-shm`) são restritos a `0o600`; o startup de contas
+  adicionais aplica stagger de 4 segundos por conta para evitar rajadas
+  simultâneas de sync inicial no mesmo IP, com threads nomeadas por conta
+  (`zapfast-rt-<id>` / `zapfast-bg-<id>`).
+- **CI sob demanda:** os workflows do upstream foram substituídos por
+  [`.github/workflows/build.yml`](.github/workflows/build.yml) disparado
+  exclusivamente por `workflow_dispatch`, gerando artefatos `.zip` sem
+  assinatura e registrando o SHA-256 em `$GITHUB_STEP_SUMMARY`.
+
+### Avisos importantes da Fase 1
+
+- **Gatekeeper (macOS) e SmartScreen (Windows):** os `.zip` gerados pelo
+  workflow interno não possuem assinatura de código nem notarização Apple/Azure,
+  portanto o sistema operacional exibirá alerta de desenvolvedor não verificado
+  ao abrir o binário pela primeira vez.
+- **Criptografia de `session.db` pendente para a Fase 2:** o histórico local
+  (`archive.db`) é cifrado com SQLCipher + keyring nativo, mas **`session.db`
+  (chaves Signal/sessão do `whatsapp-rust`) ainda permanece em SQLite sem
+  cifragem SQLCipher na Fase 1**. Utilize este build **apenas com número de
+  testes** e em máquinas com **FileVault (macOS)** ou **BitLocker (Windows)**
+  habilitados até a conclusão da Fase 2.
+
 ## Your chats, on your desktop
 
 | Feature | What you can do |

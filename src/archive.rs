@@ -19,7 +19,10 @@ pub mod chat_export;
 pub use calls::CALL_LOG_LIMIT;
 mod drafts;
 mod encryption;
-pub use encryption::{archive_key_identity, copy_archive_key, forget_archive_key};
+pub use encryption::{
+    archive_key_identity, copy_archive_key, ensure_private_file, forget_archive_key,
+    restrict_private_file,
+};
 mod favorites;
 pub use favorites::Favorite;
 mod labels;
