@@ -1,0 +1,124 @@
+name: Build (on demand)
+
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: Build targets to produce
+        type: choice
+        default: all
+        options:
+          - all
+          - macos-arm64
+          - windows-x64
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify:
+    name: Format, clippy, and tests (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: rustfmt, clippy
+      - name: Install Linux GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libwayland-dev libgl1-mesa-dev \
+            libasound2-dev libpipewire-0.3-dev clang libclang-dev cmake perl
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: verify-v1
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Run clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Run tests
+        run: cargo test --locked --all-targets
+
+  build-macos-arm64:
+    name: Build macOS (arm64)
+    needs: verify
+    if: inputs.targets == 'all' || inputs.targets == 'macos-arm64'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: aarch64-apple-darwin
+      - name: Ensure target stdlib on pinned toolchain
+        run: rustup target add aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: macos-arm64-v1
+      - name: Build release binary
+        run: cargo build --locked --release --target aarch64-apple-darwin
+      - name: Package unsigned zip and record SHA-256
+        run: |
+          stage="dist/zapfast-macos-arm64"
+          mkdir -p "$stage"
+          cp target/aarch64-apple-darwin/release/zapfast "$stage/zapfast"
+          cp README.md LICENSE THIRD-PARTY-NOTICES.md "$stage/"
+          (cd dist && zip -r zapfast-macos-arm64.zip zapfast-macos-arm64)
+          sha="$(shasum -a 256 dist/zapfast-macos-arm64.zip | awk '{print $1}')"
+          {
+            echo "### macOS arm64 artifact (unsigned)"
+            echo "- File: \`zapfast-macos-arm64.zip\`"
+            echo "- SHA-256: \`$sha\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: zapfast-macos-arm64
+          path: dist/zapfast-macos-arm64.zip
+          if-no-files-found: error
+
+  build-windows-x64:
+    name: Build Windows (x64)
+    needs: verify
+    if: inputs.targets == 'all' || inputs.targets == 'windows-x64'
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Ensure target stdlib on pinned toolchain
+        run: rustup target add x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: windows-x64-v1
+      - name: Build release binary
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc
+      - name: Package unsigned zip and record SHA-256
+        shell: pwsh
+        run: |
+          $stage = "dist\zapfast-windows-x64"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item target\x86_64-pc-windows-msvc\release\zapfast.exe $stage\
+          Copy-Item README.md, LICENSE, THIRD-PARTY-NOTICES.md $stage\
+          Compress-Archive -Path $stage -DestinationPath dist\zapfast-windows-x64.zip -Force
+          $sha = (Get-FileHash -Algorithm SHA256 dist\zapfast-windows-x64.zip).Hash.ToLowerInvariant()
+          @(
+            "### Windows x64 artifact (unsigned)"
+            "- File: ``zapfast-windows-x64.zip``"
+            "- SHA-256: ``$sha``"
+          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: zapfast-windows-x64
+          path: dist/zapfast-windows-x64.zip
+          if-no-files-found: error
