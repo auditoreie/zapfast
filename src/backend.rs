@@ -118,7 +118,10 @@ mod tests {
     #[test]
     fn startup_delay_staggers_additional_accounts() {
         assert_eq!(super::startup_delay(0), std::time::Duration::ZERO);
-        assert_eq!(super::startup_delay(1), super::MULTI_ACCOUNT_STARTUP_STAGGER);
+        assert_eq!(
+            super::startup_delay(1),
+            super::MULTI_ACCOUNT_STARTUP_STAGGER
+        );
         assert_eq!(
             super::startup_delay(2),
             super::MULTI_ACCOUNT_STARTUP_STAGGER * 2

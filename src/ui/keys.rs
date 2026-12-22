@@ -879,7 +879,8 @@ fn preview_keys(app: &mut App, ctx: &egui::Context) {
 /// closing the chat does, focus goes with it once the widget is no longer
 /// drawn, as before; with nothing to close, focus stays where it was.
 fn keep_focus_on_escape(app: &App, ctx: &egui::Context) {
-    if app.dialog.is_some() || app.update_open() || ctx.memory(|memory| memory.focused().is_some()) {
+    if app.dialog.is_some() || app.update_open() || ctx.memory(|memory| memory.focused().is_some())
+    {
         return;
     }
     // Only for the keyboard: a pointer user who clicked into a field sees
